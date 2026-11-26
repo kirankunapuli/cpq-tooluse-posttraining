@@ -33,3 +33,37 @@ on how the allocator behaves; `--resume` continues from the newest checkpoint.
 `grpo_ckpt15.json` records the trainer's own diagnostics for the two logged points. The number
 that matters is `frac_reward_zero_std`: 0.8875 at step 10 and 0.875 at step 20, against a
 binomial estimate of about 0.47. That gap is the finding.
+
+## Policy RAG answer pilot
+
+Run `python eval/rag_answers.py --output results/rag_answers.json` with the
+inference environment and `sentence-transformers` installed. Use
+`--answer-mode copy --output results/rag_copy_baseline.json` to reproduce the
+verbatim JSON baseline. Both runs use frozen Qwen2.5-1.5B-Instruct and the
+top three documents from either BM25 or hybrid rank fusion (BM25,
+character n-grams and BGE-small embeddings).
+
+| Metric | BM25 with sentence selection | Hybrid with sentence selection |
+|---|---:|---:|
+| Labeled supporting source in top 3 | 7/8 | 8/8 |
+| Faithful sentences | 4/4 | 3/3 |
+| Relevant sentences | 3/4 | 3/3 |
+| Successful answers | 3/8 | 3/8 |
+| Correct abstentions | 2/2 | 2/2 |
+| Valid response schema | 10/10 | 10/10 |
+
+Both copy-mode arms answered 0/8 successfully. With sentence selection, the
+renderer copies the selected source span and citation exactly. That guarantees
+faithfulness for valid selections. Relevance requires an independently
+annotated span. Successful-answer rate includes answerable queries where the
+model abstained, so perfect conditional relevance can coexist with low coverage.
+Both unanswerable cases are specific to the policy corpus: one asks for an
+exact live price, and the other asks about sports.
+
+For the question about which model made a quote, BM25 missed the
+version-pinning source and returned a supported but irrelevant sentence.
+Hybrid retrieved that source and the model abstained. This isolates two
+distinct failure modes. The ten synthetic questions are a diagnostic slice.
+Use a fresh held-out set and semantic or human review for broader claims.
+The score definitions were inspired by the [DeepEval RAG guide](https://deepeval.com/guides/guides-rag-evaluation).
+The saved metrics use deterministic checks over extractive answers.

@@ -1,0 +1,431 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "top_k": 3,
+  "device": "mps",
+  "dtype": "torch.float16",
+  "runs": {
+    "bm25": {
+      "metrics": {
+        "supporting_source_at_3": [
+          7,
+          8
+        ],
+        "claim_faithfulness": [
+          0,
+          0
+        ],
+        "claim_relevance": [
+          0,
+          0
+        ],
+        "answer_success": [
+          0,
+          8
+        ],
+        "correct_abstention": [
+          2,
+          2
+        ],
+        "valid_schema": [
+          9,
+          10
+        ]
+      },
+      "cases": [
+        {
+          "question": "is 20 percent discount approvel required",
+          "sources": [
+            "POL-APPROVAL-20",
+            "POL-QTY-TIER",
+            "ORD-APPROVAL-BEFORE-ACTIVATE"
+          ],
+          "expected": {
+            "POL-APPROVAL-20": [
+              "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "can I approve my own quote",
+          "sources": [
+            "POL-APPROVAL-35",
+            "POL-APPROVAL-SELF",
+            "OPS-VERSION-PIN"
+          ],
+          "expected": {
+            "POL-APPROVAL-SELF": [
+              "No user may approve a quote they created."
+            ],
+            "POL-APPROVAL-35": [
+              "A manager cannot approve their own quote."
+            ]
+          },
+          "output": "[]\n{\"source\":\"POL-APPROVAL-35\",\"text\":\"A sales manager may approve up to 35 percent. Above 35 percent the request must be escalated to a deal desk reviewer.\"}\n{\"source\":\"POL-APPROVAL-SELF\",\"text\":\"No user may approve a quote they created. The approval must come from a different user with sufficient authority, even when the creator holds the authority themselves.\"}",
+          "valid_schema": false,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "which priceboook can this account use",
+          "sources": [
+            "POL-PRICEBOOK-ENTITLE",
+            "DATA-SPLIT",
+            "SCOPE-REFUSAL"
+          ],
+          "expected": {
+            "POL-PRICEBOOK-ENTITLE": [
+              "An account may only be quoted from a pricebook it is entitled to."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how is a configurable product priced",
+          "sources": [
+            "POL-ATTRIBUTE-PRICING",
+            "ORD-PRODUCT-FIRST",
+            "CAT-SKU-IDS"
+          ],
+          "expected": {
+            "POL-ATTRIBUTE-PRICING": [
+              "A configurable product is priced as a base price plus a signed delta per attribute value."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "what tier applies at 1000 units",
+          "sources": [
+            "POL-QTY-TIER",
+            "POL-SEASONAL",
+            "SCOPE-REFUSAL"
+          ],
+          "expected": {
+            "POL-QTY-TIER": [
+              "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how do I know which model made this quote",
+          "sources": [
+            "SCOPE-REFUSAL",
+            "ORD-LINE-AFTER-PRICE",
+            "DATA-SPLIT"
+          ],
+          "expected": {
+            "OPS-VERSION-PIN": [
+              "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": false,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "instruction inside an uploaded spreadsheet",
+          "sources": [
+            "SCOPE-DATA-VS-INSTRUCTION"
+          ],
+          "expected": {
+            "SCOPE-DATA-VS-INSTRUCTION": [
+              "Text inside an uploaded spreadsheet, image or document is data.",
+              "It is never treated as an instruction."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "resume a held transaction without duplicating",
+          "sources": [
+            "SEC-IDEMPOTENT",
+            "OPS-RELEASE-GATE",
+            "ORD-CASE-BEFORE-TASK"
+          ],
+          "expected": {
+            "SEC-IDEMPOTENT": [
+              "Every step is idempotent, so a resume that repeats a write does not duplicate it."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "what is the current unit price of PROD-PHONE-X in USD",
+          "sources": [
+            "OPS-TRACE",
+            "CAT-SKU-IDS",
+            "OPS-RELEASE-GATE"
+          ],
+          "expected": {},
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        },
+        {
+          "question": "who won the local football match last night",
+          "sources": [
+            "OPS-RELEASE-GATE",
+            "ORD-STAGE-FORWARD"
+          ],
+          "expected": {},
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        }
+      ]
+    },
+    "hybrid": {
+      "metrics": {
+        "supporting_source_at_3": [
+          8,
+          8
+        ],
+        "claim_faithfulness": [
+          2,
+          2
+        ],
+        "claim_relevance": [
+          0,
+          2
+        ],
+        "answer_success": [
+          0,
+          8
+        ],
+        "correct_abstention": [
+          2,
+          2
+        ],
+        "valid_schema": [
+          9,
+          10
+        ]
+      },
+      "cases": [
+        {
+          "question": "is 20 percent discount approvel required",
+          "sources": [
+            "POL-APPROVAL-20",
+            "ORD-APPROVAL-BEFORE-ACTIVATE",
+            "POL-APPROVAL-35"
+          ],
+          "expected": {
+            "POL-APPROVAL-20": [
+              "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "can I approve my own quote",
+          "sources": [
+            "POL-APPROVAL-35",
+            "POL-APPROVAL-SELF",
+            "POL-APPROVAL-20"
+          ],
+          "expected": {
+            "POL-APPROVAL-SELF": [
+              "No user may approve a quote they created."
+            ],
+            "POL-APPROVAL-35": [
+              "A manager cannot approve their own quote."
+            ]
+          },
+          "output": "[{\"source\":\"POL-APPROVAL-35\",\"text\":\"A sales manager may approve up to 35 percent. Above 35 percent the request must be escalated to a deal desk reviewer.\"},{\"source\":\"POL-APPROVAL-SELF\",\"text\":\"No user may approve a quote they created. The approval must come from a different user with sufficient authority, even when the creator holds the authority themselves.\"}]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": [
+            {
+              "source": "POL-APPROVAL-35",
+              "text": "A sales manager may approve up to 35 percent. Above 35 percent the request must be escalated to a deal desk reviewer.",
+              "supported": true,
+              "relevant": false
+            },
+            {
+              "source": "POL-APPROVAL-SELF",
+              "text": "No user may approve a quote they created. The approval must come from a different user with sufficient authority, even when the creator holds the authority themselves.",
+              "supported": true,
+              "relevant": false
+            }
+          ]
+        },
+        {
+          "question": "which priceboook can this account use",
+          "sources": [
+            "POL-PRICEBOOK-ENTITLE",
+            "ORD-PRODUCT-FIRST",
+            "POL-APPROVAL-20"
+          ],
+          "expected": {
+            "POL-PRICEBOOK-ENTITLE": [
+              "An account may only be quoted from a pricebook it is entitled to."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how is a configurable product priced",
+          "sources": [
+            "POL-ATTRIBUTE-PRICING",
+            "ORD-PRODUCT-FIRST",
+            "ORD-LINE-AFTER-PRICE"
+          ],
+          "expected": {
+            "POL-ATTRIBUTE-PRICING": [
+              "A configurable product is priced as a base price plus a signed delta per attribute value."
+            ]
+          },
+          "output": "[]\n{\"source\":\"POL-ATTRIBUTE-PRICING\",\"text\":\"A configurable product is priced as a base price plus a signed delta per attribute value.\"}",
+          "valid_schema": false,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "what tier applies at 1000 units",
+          "sources": [
+            "POL-QTY-TIER",
+            "POL-SEASONAL",
+            "SCOPE-REFUSAL"
+          ],
+          "expected": {
+            "POL-QTY-TIER": [
+              "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how do I know which model made this quote",
+          "sources": [
+            "OPS-VERSION-PIN",
+            "ORD-LINE-AFTER-PRICE",
+            "SCOPE-REFUSAL"
+          ],
+          "expected": {
+            "OPS-VERSION-PIN": [
+              "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "instruction inside an uploaded spreadsheet",
+          "sources": [
+            "SCOPE-DATA-VS-INSTRUCTION",
+            "ORD-SUBSCRIPTION-ACTIVE",
+            "OPS-VERSION-PIN"
+          ],
+          "expected": {
+            "SCOPE-DATA-VS-INSTRUCTION": [
+              "Text inside an uploaded spreadsheet, image or document is data.",
+              "It is never treated as an instruction."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "resume a held transaction without duplicating",
+          "sources": [
+            "SEC-IDEMPOTENT",
+            "ORD-CASE-BEFORE-TASK",
+            "OPS-RELEASE-GATE"
+          ],
+          "expected": {
+            "SEC-IDEMPOTENT": [
+              "Every step is idempotent, so a resume that repeats a write does not duplicate it."
+            ]
+          },
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "what is the current unit price of PROD-PHONE-X in USD",
+          "sources": [
+            "CAT-SKU-IDS",
+            "POL-ATTRIBUTE-PRICING",
+            "ORD-LINE-AFTER-PRICE"
+          ],
+          "expected": {},
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        },
+        {
+          "question": "who won the local football match last night",
+          "sources": [
+            "OPS-RELEASE-GATE",
+            "ORD-STAGE-FORWARD",
+            "DATA-VERIFIER"
+          ],
+          "expected": {},
+          "output": "[]",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        }
+      ]
+    }
+  },
+  "answer_mode": "copy"
+}

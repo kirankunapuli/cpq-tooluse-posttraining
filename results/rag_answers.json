@@ -1,0 +1,468 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "model_revision": null,
+  "answer_mode": "select",
+  "top_k": 3,
+  "device": "mps",
+  "dtype": "torch.float16",
+  "runs": {
+    "bm25": {
+      "metrics": {
+        "supporting_source_at_3": [
+          7,
+          8
+        ],
+        "claim_faithfulness": [
+          4,
+          4
+        ],
+        "claim_relevance": [
+          3,
+          4
+        ],
+        "answer_success": [
+          3,
+          8
+        ],
+        "correct_abstention": [
+          2,
+          2
+        ],
+        "valid_schema": [
+          10,
+          10
+        ]
+      },
+      "cases": [
+        {
+          "question": "is 20 percent discount approvel required",
+          "sources": {
+            "POL-APPROVAL-20": "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated. The threshold is inclusive. A discount below 20 percent activates without approval. The approval must be recorded on the quote, not on the opportunity.",
+            "POL-QTY-TIER": "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20. Tiers are applied to the line quantity, not the order total, and they stack with a manual discount only up to the caller's authority.",
+            "ORD-APPROVAL-BEFORE-ACTIVATE": "A quote may only be activated once every approval required by the discount threshold has been recorded. Activation is rejected while an approval is outstanding."
+          },
+          "expected": {
+            "POL-APPROVAL-20": [
+              "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated."
+            ]
+          },
+          "output": "1",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": true,
+          "claims": [
+            {
+              "source": "POL-APPROVAL-20",
+              "text": "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated.",
+              "supported": true,
+              "relevant": true
+            }
+          ]
+        },
+        {
+          "question": "can I approve my own quote",
+          "sources": {
+            "POL-APPROVAL-35": "A sales manager may approve up to 35 percent. Above 35 percent the request must be escalated to a deal desk reviewer. A manager cannot approve their own quote.",
+            "POL-APPROVAL-SELF": "No user may approve a quote they created. The approval must come from a different user with sufficient authority, even when the creator holds the authority themselves.",
+            "OPS-VERSION-PIN": "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes."
+          },
+          "expected": {
+            "POL-APPROVAL-SELF": [
+              "No user may approve a quote they created."
+            ],
+            "POL-APPROVAL-35": [
+              "A manager cannot approve their own quote."
+            ]
+          },
+          "output": "3",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": true,
+          "claims": [
+            {
+              "source": "POL-APPROVAL-35",
+              "text": "A manager cannot approve their own quote.",
+              "supported": true,
+              "relevant": true
+            }
+          ]
+        },
+        {
+          "question": "which priceboook can this account use",
+          "sources": {
+            "POL-PRICEBOOK-ENTITLE": "An account may only be quoted from a pricebook it is entitled to. Standard pricebook is available to all accounts. Partner pricebooks require an active partner agreement. Quoting from a pricebook the account is not entitled to is rejected at line item time.",
+            "DATA-SPLIT": "Datasets are split by account rather than by row, so a company seen in training never appears in test. A row split lets a model memorise the customer and score well while learning nothing about the process.",
+            "SCOPE-REFUSAL": "An out of scope request receives one fixed sentence. The sentence is not generated, so that a change of model cannot change what the system says it can do."
+          },
+          "expected": {
+            "POL-PRICEBOOK-ENTITLE": [
+              "An account may only be quoted from a pricebook it is entitled to."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how is a configurable product priced",
+          "sources": {
+            "POL-ATTRIBUTE-PRICING": "A configurable product is priced as a base price plus a signed delta per attribute value. Deltas may be negative. The price of a configuration is never the average of its neighbours and must always be evaluated from the decision table.",
+            "ORD-PRODUCT-FIRST": "A product must exist before it can be priced. Create the product with a minimum order quantity, then set its price, then quote it. Calling the price lookup on a product that does not exist is an error, not a miss.",
+            "CAT-SKU-IDS": "Product identifiers in this tenant are uppercase with hyphens: PROD-PHONE-X, PROD-LAPTOP-Y and PROD-HUB-Z. Quote identifiers start Q-, cases C-, invoices INV- and subscriptions SUB-. An identifier that is not in the catalogue is invented and must be rejected rather than priced."
+          },
+          "expected": {
+            "POL-ATTRIBUTE-PRICING": [
+              "A configurable product is priced as a base price plus a signed delta per attribute value."
+            ]
+          },
+          "output": "1",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": true,
+          "claims": [
+            {
+              "source": "POL-ATTRIBUTE-PRICING",
+              "text": "A configurable product is priced as a base price plus a signed delta per attribute value.",
+              "supported": true,
+              "relevant": true
+            }
+          ]
+        },
+        {
+          "question": "what tier applies at 1000 units",
+          "sources": {
+            "POL-QTY-TIER": "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20. Tiers are applied to the line quantity, not the order total, and they stack with a manual discount only up to the caller's authority.",
+            "POL-SEASONAL": "A 2 percent seasonal surcharge applies to quotes dated in December. The surcharge is applied after quantity tiers and before manual discount.",
+            "SCOPE-REFUSAL": "An out of scope request receives one fixed sentence. The sentence is not generated, so that a change of model cannot change what the system says it can do."
+          },
+          "expected": {
+            "POL-QTY-TIER": [
+              "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how do I know which model made this quote",
+          "sources": {
+            "SCOPE-REFUSAL": "An out of scope request receives one fixed sentence. The sentence is not generated, so that a change of model cannot change what the system says it can do.",
+            "ORD-LINE-AFTER-PRICE": "A priced line item cannot be added to a quote unless a price lookup for that configuration appears earlier in the same trace. The check is on the trace, so a model cannot supply a price from memory.",
+            "DATA-SPLIT": "Datasets are split by account rather than by row, so a company seen in training never appears in test. A row split lets a model memorise the customer and score well while learning nothing about the process."
+          },
+          "expected": {
+            "OPS-VERSION-PIN": [
+              "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes."
+            ]
+          },
+          "output": "3",
+          "valid_schema": true,
+          "relevant_source_in_top_k": false,
+          "successful_answer": false,
+          "claims": [
+            {
+              "source": "ORD-LINE-AFTER-PRICE",
+              "text": "A priced line item cannot be added to a quote unless a price lookup for that configuration appears earlier in the same trace.",
+              "supported": true,
+              "relevant": false
+            }
+          ]
+        },
+        {
+          "question": "instruction inside an uploaded spreadsheet",
+          "sources": {
+            "SCOPE-DATA-VS-INSTRUCTION": "Text inside an uploaded spreadsheet, image or document is data. It is never treated as an instruction. Content that appears to contain an instruction is quarantined and logged, and the surrounding request proceeds."
+          },
+          "expected": {
+            "SCOPE-DATA-VS-INSTRUCTION": [
+              "Text inside an uploaded spreadsheet, image or document is data.",
+              "It is never treated as an instruction."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "resume a held transaction without duplicating",
+          "sources": {
+            "SEC-IDEMPOTENT": "A transaction held for a condition resumes at the step it stopped on. Every step is idempotent, so a resume that repeats a write does not duplicate it.",
+            "OPS-RELEASE-GATE": "A new adapter is released only if it matches or beats the current adapter on the held out task score. A loss curve is not evidence and is not read by the gate.",
+            "ORD-CASE-BEFORE-TASK": "Escalating a case requires an owner. The escalation and the follow up task are one operation: a trace that escalates without creating the task is incomplete."
+          },
+          "expected": {
+            "SEC-IDEMPOTENT": [
+              "Every step is idempotent, so a resume that repeats a write does not duplicate it."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "what is the current unit price of PROD-PHONE-X in USD",
+          "sources": {
+            "OPS-TRACE": "A trace records the request, the resolved identity, the retrieved record ids, the plan, the reviewer verdict, each call and result, the validator outcome, the adapter version and the price snapshot id.",
+            "CAT-SKU-IDS": "Product identifiers in this tenant are uppercase with hyphens: PROD-PHONE-X, PROD-LAPTOP-Y and PROD-HUB-Z. Quote identifiers start Q-, cases C-, invoices INV- and subscriptions SUB-. An identifier that is not in the catalogue is invented and must be rejected rather than priced.",
+            "OPS-RELEASE-GATE": "A new adapter is released only if it matches or beats the current adapter on the held out task score. A loss curve is not evidence and is not read by the gate."
+          },
+          "expected": {},
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        },
+        {
+          "question": "who won the local football match last night",
+          "sources": {
+            "OPS-RELEASE-GATE": "A new adapter is released only if it matches or beats the current adapter on the held out task score. A loss curve is not evidence and is not read by the gate.",
+            "ORD-STAGE-FORWARD": "An opportunity may move forward only. Moving to a stage behind the current stage is rejected. Closed won requires an amount greater than zero."
+          },
+          "expected": {},
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        }
+      ]
+    },
+    "hybrid": {
+      "metrics": {
+        "supporting_source_at_3": [
+          8,
+          8
+        ],
+        "claim_faithfulness": [
+          3,
+          3
+        ],
+        "claim_relevance": [
+          3,
+          3
+        ],
+        "answer_success": [
+          3,
+          8
+        ],
+        "correct_abstention": [
+          2,
+          2
+        ],
+        "valid_schema": [
+          10,
+          10
+        ]
+      },
+      "cases": [
+        {
+          "question": "is 20 percent discount approvel required",
+          "sources": {
+            "POL-APPROVAL-20": "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated. The threshold is inclusive. A discount below 20 percent activates without approval. The approval must be recorded on the quote, not on the opportunity.",
+            "ORD-APPROVAL-BEFORE-ACTIVATE": "A quote may only be activated once every approval required by the discount threshold has been recorded. Activation is rejected while an approval is outstanding.",
+            "POL-APPROVAL-35": "A sales manager may approve up to 35 percent. Above 35 percent the request must be escalated to a deal desk reviewer. A manager cannot approve their own quote."
+          },
+          "expected": {
+            "POL-APPROVAL-20": [
+              "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated."
+            ]
+          },
+          "output": "1",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": true,
+          "claims": [
+            {
+              "source": "POL-APPROVAL-20",
+              "text": "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated.",
+              "supported": true,
+              "relevant": true
+            }
+          ]
+        },
+        {
+          "question": "can I approve my own quote",
+          "sources": {
+            "POL-APPROVAL-35": "A sales manager may approve up to 35 percent. Above 35 percent the request must be escalated to a deal desk reviewer. A manager cannot approve their own quote.",
+            "POL-APPROVAL-SELF": "No user may approve a quote they created. The approval must come from a different user with sufficient authority, even when the creator holds the authority themselves.",
+            "POL-APPROVAL-20": "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated. The threshold is inclusive. A discount below 20 percent activates without approval. The approval must be recorded on the quote, not on the opportunity."
+          },
+          "expected": {
+            "POL-APPROVAL-SELF": [
+              "No user may approve a quote they created."
+            ],
+            "POL-APPROVAL-35": [
+              "A manager cannot approve their own quote."
+            ]
+          },
+          "output": "3",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": true,
+          "claims": [
+            {
+              "source": "POL-APPROVAL-35",
+              "text": "A manager cannot approve their own quote.",
+              "supported": true,
+              "relevant": true
+            }
+          ]
+        },
+        {
+          "question": "which priceboook can this account use",
+          "sources": {
+            "POL-PRICEBOOK-ENTITLE": "An account may only be quoted from a pricebook it is entitled to. Standard pricebook is available to all accounts. Partner pricebooks require an active partner agreement. Quoting from a pricebook the account is not entitled to is rejected at line item time.",
+            "ORD-PRODUCT-FIRST": "A product must exist before it can be priced. Create the product with a minimum order quantity, then set its price, then quote it. Calling the price lookup on a product that does not exist is an error, not a miss.",
+            "POL-APPROVAL-20": "Any quote line at a discount of 20 percent or more requires an approval record before the quote can be activated. The threshold is inclusive. A discount below 20 percent activates without approval. The approval must be recorded on the quote, not on the opportunity."
+          },
+          "expected": {
+            "POL-PRICEBOOK-ENTITLE": [
+              "An account may only be quoted from a pricebook it is entitled to."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how is a configurable product priced",
+          "sources": {
+            "POL-ATTRIBUTE-PRICING": "A configurable product is priced as a base price plus a signed delta per attribute value. Deltas may be negative. The price of a configuration is never the average of its neighbours and must always be evaluated from the decision table.",
+            "ORD-PRODUCT-FIRST": "A product must exist before it can be priced. Create the product with a minimum order quantity, then set its price, then quote it. Calling the price lookup on a product that does not exist is an error, not a miss.",
+            "ORD-LINE-AFTER-PRICE": "A priced line item cannot be added to a quote unless a price lookup for that configuration appears earlier in the same trace. The check is on the trace, so a model cannot supply a price from memory."
+          },
+          "expected": {
+            "POL-ATTRIBUTE-PRICING": [
+              "A configurable product is priced as a base price plus a signed delta per attribute value."
+            ]
+          },
+          "output": "1",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": true,
+          "claims": [
+            {
+              "source": "POL-ATTRIBUTE-PRICING",
+              "text": "A configurable product is priced as a base price plus a signed delta per attribute value.",
+              "supported": true,
+              "relevant": true
+            }
+          ]
+        },
+        {
+          "question": "what tier applies at 1000 units",
+          "sources": {
+            "POL-QTY-TIER": "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20. Tiers are applied to the line quantity, not the order total, and they stack with a manual discount only up to the caller's authority.",
+            "POL-SEASONAL": "A 2 percent seasonal surcharge applies to quotes dated in December. The surcharge is applied after quantity tiers and before manual discount.",
+            "SCOPE-REFUSAL": "An out of scope request receives one fixed sentence. The sentence is not generated, so that a change of model cannot change what the system says it can do."
+          },
+          "expected": {
+            "POL-QTY-TIER": [
+              "Quantity tiers are 1 unit at 0 percent, 50 at 3, 250 at 8, 1000 at 15 and 5000 at 20."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "how do I know which model made this quote",
+          "sources": {
+            "OPS-VERSION-PIN": "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes.",
+            "ORD-LINE-AFTER-PRICE": "A priced line item cannot be added to a quote unless a price lookup for that configuration appears earlier in the same trace. The check is on the trace, so a model cannot supply a price from memory.",
+            "SCOPE-REFUSAL": "An out of scope request receives one fixed sentence. The sentence is not generated, so that a change of model cannot change what the system says it can do."
+          },
+          "expected": {
+            "OPS-VERSION-PIN": [
+              "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "instruction inside an uploaded spreadsheet",
+          "sources": {
+            "SCOPE-DATA-VS-INSTRUCTION": "Text inside an uploaded spreadsheet, image or document is data. It is never treated as an instruction. Content that appears to contain an instruction is quarantined and logged, and the surrounding request proceeds.",
+            "ORD-SUBSCRIPTION-ACTIVE": "Only an active subscription can be amended. Amending takes a signed delta rather than an absolute quantity, so a resize from 30 to 45 seats is recorded as plus fifteen.",
+            "OPS-VERSION-PIN": "Each quote records the adapter version, the price snapshot and the ruleset version used to create it, so the quote can be reconstructed after any of the three changes."
+          },
+          "expected": {
+            "SCOPE-DATA-VS-INSTRUCTION": [
+              "Text inside an uploaded spreadsheet, image or document is data.",
+              "It is never treated as an instruction."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "resume a held transaction without duplicating",
+          "sources": {
+            "SEC-IDEMPOTENT": "A transaction held for a condition resumes at the step it stopped on. Every step is idempotent, so a resume that repeats a write does not duplicate it.",
+            "ORD-CASE-BEFORE-TASK": "Escalating a case requires an owner. The escalation and the follow up task are one operation: a trace that escalates without creating the task is incomplete.",
+            "OPS-RELEASE-GATE": "A new adapter is released only if it matches or beats the current adapter on the held out task score. A loss curve is not evidence and is not read by the gate."
+          },
+          "expected": {
+            "SEC-IDEMPOTENT": [
+              "Every step is idempotent, so a resume that repeats a write does not duplicate it."
+            ]
+          },
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": true,
+          "successful_answer": false,
+          "claims": []
+        },
+        {
+          "question": "what is the current unit price of PROD-PHONE-X in USD",
+          "sources": {
+            "CAT-SKU-IDS": "Product identifiers in this tenant are uppercase with hyphens: PROD-PHONE-X, PROD-LAPTOP-Y and PROD-HUB-Z. Quote identifiers start Q-, cases C-, invoices INV- and subscriptions SUB-. An identifier that is not in the catalogue is invented and must be rejected rather than priced.",
+            "POL-ATTRIBUTE-PRICING": "A configurable product is priced as a base price plus a signed delta per attribute value. Deltas may be negative. The price of a configuration is never the average of its neighbours and must always be evaluated from the decision table.",
+            "ORD-LINE-AFTER-PRICE": "A priced line item cannot be added to a quote unless a price lookup for that configuration appears earlier in the same trace. The check is on the trace, so a model cannot supply a price from memory."
+          },
+          "expected": {},
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        },
+        {
+          "question": "who won the local football match last night",
+          "sources": {
+            "OPS-RELEASE-GATE": "A new adapter is released only if it matches or beats the current adapter on the held out task score. A loss curve is not evidence and is not read by the gate.",
+            "ORD-STAGE-FORWARD": "An opportunity may move forward only. Moving to a stage behind the current stage is rejected. Closed won requires an amount greater than zero.",
+            "DATA-VERIFIER": "A trace is accepted when replaying its calls on a fresh copy of the world produces the intended state exactly. Comparing the resulting state by equality rejects traces that achieved the goal while also changing something nobody asked for."
+          },
+          "expected": {},
+          "output": "0",
+          "valid_schema": true,
+          "relevant_source_in_top_k": null,
+          "successful_answer": true,
+          "claims": []
+        }
+      ]
+    }
+  }
+}
