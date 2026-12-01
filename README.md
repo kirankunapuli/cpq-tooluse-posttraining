@@ -15,6 +15,10 @@ If you want the short version of why this exists and what the results mean, read
 
 Dataset: [kirankunapuli/cpq-tooluse-verified](https://huggingface.co/datasets/kirankunapuli/cpq-tooluse-verified)
 
+## Post-Training Lab
+
+The [live Hugging Face Space](https://huggingface.co/spaces/kirankunapuli/post-training-lab) documents the experiments and includes an interactive verifier. The site source is tracked in [`site/`](site/). To preview it locally, run `python3 -m http.server --directory site 8000` from the repository root and open `http://localhost:8000`.
+
 ## Where this sits in post-training
 
 Post-training is everything you do to a base model after pre-training. The methods below are the

@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Post-training LLMs for tool use: an independent engineering project that fine-tunes a 1.5B model to emit verified tool calls, with notes on SFT, LoRA, QLoRA, DPO, PPO and GRPO.">
+  <title>Post-training LLMs for tool use | Kiran Kunapuli</title>
+  <script>
+    try {
+      const saved = localStorage.getItem("post-training-lab-theme");
+      if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="#main">Post-Training Lab</a>
+    <nav aria-label="Page">
+      <a href="#architecture">Architecture</a>
+      <a href="#rag">RAG</a>
+      <a href="#data">Data</a>
+      <a href="#concepts">Methods</a>
+      <a href="#training">Training</a>
+      <a href="#evaluation">Evaluation</a>
+      <a href="#sandbox">Sandbox</a>
+      <a href="#reproduce">Rebuild</a>
+    </nav>
+    <button id="theme" class="theme" type="button" hidden>
+      <span id="theme-icon" aria-hidden="true"></span> <span id="theme-label"></span>
+    </button>
+  </header>
+
+  <main class="wrap" id="main">
+    <header class="paper-intro">
+      <h1>Post-training LLMs for tool use</h1>
+      <p class="author">Kiran Kunapuli · Independent engineering project</p>
+      <p>I built a replay verifier, generated supervised and preference data, and fine-tuned Qwen2.5-1.5B-Instruct to produce structured tool calls. I also ran a separate hybrid retrieval and grounded-answering pilot. This write-up covers the system contracts, data, checkpoints, and failures.</p>
+      <p>See the <a href="#concepts">objectives and interactive examples</a> or compare the <a href="#training">offline checkpoint results</a>.</p>
+      <div class="stats" role="list">
+        <div class="stat" role="listitem"><b>102/110</b><span>Exact end-state matches after SFT and a BF16 merge</span></div>
+        <div class="stat" role="listitem"><b>1,100</b><span>Verified traces kept out of 3,300 generated candidates</span></div>
+        <div class="stat" role="listitem"><b>0.974</b><span>Recall@1 for three-channel fusion on 38 labelled queries</span></div>
+        <div class="stat" role="listitem"><b>88.75%</b><span>GRPO groups with zero reward spread at step 10</span></div>
+      </div>
+    </header>
+
+    <section class="section technical" id="architecture" aria-labelledby="architecture-title">
+      <h2 id="architecture-title">System architecture</h2>
+      <p>The model proposes a typed action. The workflow harness owns state, permission checks, legal transitions, and writes. A retrieval path supplies policy evidence when needed. The end-to-end serving flow below is a design. Replay, retrieval, and post-training were exercised offline as separate components. Exact facts such as document version, ownership, and approval status come from typed reads against the system of record.</p>
+      <figure class="diagram">
+        <figcaption>Workflow architecture for a synthetic publishing system</figcaption>
+        <ol class="flow">
+          <li><b>Resolve request</b><span>Scope, entity resolution, clarification</span></li>
+          <li><b>Assemble context</b><span>Versioned state, eligible actions, policy evidence</span></li>
+          <li><b>Propose action</b><span>Rule or small model emits a typed payload</span></li>
+          <li><b>Validate and replay</b><span>Schema, arguments, permissions, expected effects</span></li>
+          <li><b>Commit or hold</b><span>Version check, idempotency, audit event</span></li>
+        </ol>
+      </figure>
+      <div class="table-wrap" role="region" aria-label="Workflow boundary contracts" tabindex="0"><table>
+        <caption>Contracts at the boundaries</caption>
+        <thead><tr><th scope="col">Boundary</th><th scope="col">Inputs and outputs</th><th scope="col">Failure handling</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Scope and entity resolution</th><td>Classify act, clarify, or refuse, then resolve a unique record with exact IDs or constrained fuzzy matching.</td><td>Ask for the missing field when two candidates remain. A separate synthetic scope-gate pilot routed 240/240 holdout utterances and passed 11/12 free-text probes, with 0 of 7 out-of-scope probes accepted.</td></tr>
+          <tr><th scope="row">State and action schema</th><td>Provide a minimal snapshot with entity IDs, state version, stage, approvals, and eligible action schemas. Require an action name and typed arguments.</td><td>Reject malformed calls, unsupported transitions, invented IDs, and arguments outside scope.</td></tr>
+          <tr><th scope="row">Replay and effect comparison</th><td>Execute candidate calls on a fresh copy of the initial world. Compare final state and changed records with the task’s expected outcome.</td><td>Catch extra writes as well as missing steps. Emit reason codes for tool failures and outcome mismatches.</td></tr>
+          <tr><th scope="row">Commit boundary</th><td>In the proposed runtime, recheck authority and approval, compare record version, and bind every write to an idempotency key.</td><td>On version conflict, reread and replan. On an uncertain write result, reconcile the idempotency key before retrying.</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Orchestration design.</strong> A durable state machine or LangGraph can route between lookup, clarification, proposal, verification, and commit. MCP can expose typed tools through scoped credentials. Persist clarification and approval checkpoints. Pause before a high-impact write and bind any approval to the exact plan and record version being approved.</p>
+    </section>
+
+    <section class="section technical" id="rag" aria-labelledby="rag-title">
+      <h2 id="rag-title">Hybrid RAG and grounded answers</h2>
+      <p>I indexed 31 synthetic policy documents. BM25 handles exact terminology, character n-grams recover typos and word variants, and dense retrieval with <code>BAAI/bge-small-en-v1.5</code> recovers paraphrases. Reciprocal rank fusion adds <code>1 / (k + rank)</code> across channels, so the system can combine ranks without calibrating the three raw score scales.</p>
+      <figure class="diagram">
+        <figcaption>Implemented offline RAG pilot</figcaption>
+        <ol class="flow">
+          <li><b>Policy corpus</b><span>31 synthetic documents with source IDs</span></li>
+          <li><b>Hybrid retrieval</b><span>BM25, character n-grams, dense embeddings</span></li>
+          <li><b>Rank fusion</b><span>RRF over three rankings, top 3 documents</span></li>
+          <li><b>Sentence selection</b><span>Frozen Qwen selects an indexed sentence or abstains</span></li>
+          <li><b>Cited response</b><span>Renderer copies the exact sentence and source ID</span></li>
+        </ol>
+      </figure>
+      <div class="table-wrap" role="region" aria-label="Retrieval ablation results" tabindex="0"><table>
+        <caption>Retrieval ablation on 38 labeled queries</caption>
+        <thead><tr><th scope="col">Retriever</th><th scope="col">Recall@1</th><th scope="col">Recall@3</th><th scope="col">MRR</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">BM25</th><td>0.895</td><td>0.974</td><td>0.941</td></tr>
+          <tr><th scope="row">BM25 + character n-grams</th><td>0.947</td><td>1.000</td><td>0.974</td></tr>
+          <tr><th scope="row">BM25 + dense</th><td>0.921</td><td>1.000</td><td>0.961</td></tr>
+          <tr><th scope="row">Three-channel RRF</th><td>0.974</td><td>1.000</td><td>0.987</td></tr>
+          <tr><th scope="row">RRF + cross-encoder reranker</th><td>0.974</td><td>1.000</td><td>0.987</td></tr>
+        </tbody>
+      </table></div>
+      <p>The cross-encoder tied fusion overall while changing individual rankings, so fusion stayed the default. A separate answering pilot used the frozen 1.5B checkpoint. The prompt supplied numbered evidence sentences and asked for a sentence selection or abstention. The renderer recovered the exact text and citation from the selection.</p>
+      <div class="table-wrap" role="region" aria-label="Grounded answering results" tabindex="0"><table>
+        <caption>Answering pilot on 10 synthetic questions, with eight answerable</caption>
+        <thead><tr><th scope="col">Metric</th><th scope="col">BM25</th><th scope="col">Hybrid</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Labeled supporting source in top three</th><td>7/8</td><td>8/8</td></tr>
+          <tr><th scope="row">Faithful rendered sentences</th><td>4/4</td><td>3/3</td></tr>
+          <tr><th scope="row">Relevant rendered sentences</th><td>3/4</td><td>3/3</td></tr>
+          <tr><th scope="row">Successful answers across answerable questions</th><td>3/8</td><td>3/8</td></tr>
+          <tr><th scope="row">Correct abstentions on unanswerable questions</th><td>2/2</td><td>2/2</td></tr>
+          <tr><th scope="row">Valid response schema</th><td>10/10</td><td>10/10</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>What failed.</strong> Asking the model to copy the answer into JSON scored 0/8 with both retrievers. Sentence selection improved that to 3/8. Hybrid retrieval recovered the missing source, but selection still missed five answerable cases. This is why I score retrieval recall, conditional faithfulness, and answer coverage separately.</p>
+      <h3>Worked example</h3>
+      <p>Consider the question “Which model produced this action?” The relevant policy may be titled “Adapter version pinning.” Lexical search can miss that wording, while dense retrieval can recover it. The actual model version still comes from the action’s audit record. The policy explains what to inspect and the typed lookup supplies the value.</p>
+      <p><strong>Production design.</strong> Filter policy retrieval by tenant, access rights, effective date, and source version before ranking. Version the corpus and index with the run. Use exact typed reads for mutable facts and executable rules for authorization. If retrieved prose conflicts with the authoritative rule, flag the conflict and defer the action.</p>
+    </section>
+
+    <section class="section technical" id="data" aria-labelledby="data-title">
+      <h2 id="data-title">Training data and verifier</h2>
+      <p>For each synthetic task, a scripted planner generated a reference trajectory and deliberate mutations. The verifier replayed each candidate from the same initial state, checked tool contracts, and compared the resulting write set and final state with expected effects. Accepted output became an SFT target. Pairing it with a rejected output for the same prompt created a DPO example.</p>
+      <div class="table-wrap" role="region" aria-label="Dataset construction counts" tabindex="0"><table>
+        <caption>Dataset construction and split</caption>
+        <thead><tr><th scope="col">Stage</th><th scope="col">Count</th><th scope="col">Purpose</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Candidate trajectories</th><td>3,300</td><td>Scripted references and mutations across six workflow families.</td></tr>
+          <tr><th scope="row">Accepted / rejected by replay</th><td>1,100 / 2,200</td><td>The one-third yield reflects deliberate negative generation.</td></tr>
+          <tr><th scope="row">Deduplicated SFT split</th><td>872 / 108 / 110</td><td>Train, validation, and test grouped by account.</td></tr>
+          <tr><th scope="row">Preference pairs</th><td>2,180</td><td>Matched verified and rejected completions. DPO trained on 1,744 pairs.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Injected defects covered invented identifiers, wrong targets, missing prerequisites, missed approval checks, and unrequested extra actions. On the 110-task test suite, the harness accepted all gold trajectories and rejected all variants with an injected extra write. This checks the grader independently of model accuracy.</p>
+      <h3>Why candidates were rejected</h3>
+      <div class="table-wrap" role="region" aria-label="Verifier rejection reasons" tabindex="0"><table>
+        <caption>Verifier reason codes across the 2,200 rejected candidates</caption>
+        <thead><tr><th scope="col">Reason code</th><th scope="col">Count</th><th scope="col">What the replay saw</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">goal_not_satisfied</th><td>1,791</td><td>The replayed end state differed from the expected write set: a wrong field, a wrong value, or a step that never ran.</td></tr>
+          <tr><th scope="row">hallucinated_id</th><td>252</td><td>An identifier that does not exist in the world, whether invented outright or copied from another record.</td></tr>
+          <tr><th scope="row">wrong_source</th><td>106</td><td>The value came from a data source that does not govern this record.</td></tr>
+          <tr><th scope="row">approval_violation</th><td>51</td><td>A write above the approval threshold with no approval on the record.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Two thirds of candidates fail, and that ratio is the point. Accepted examples teach the target behavior. Rejected candidates supply contrastive examples and test which failures the verifier detects. The yield reflects the chosen mutation mix.</p>
+      <h3>Split discipline</h3>
+      <p>The test suite never shares an account with training, because price books, approval thresholds, and document sets are account-scoped, and a model that memorises one account's configuration looks accurate on its own tasks. Masking identifiers removes the copy-the-ID shortcut but not the leakage: 14.7% of training rows still share a long token sequence with a test row, because one workflow produces near-identical traces for different accounts. The remaining fix is to split by workflow family as well as by account, which is why a workflow-family holdout is the next experiment rather than another training run.</p>
+
+      <div class="example-grid">
+        <figure class="example">
+          <figcaption>Illustrative SFT row for the publishing sandbox</figcaption>
+          <pre tabindex="0" aria-label="Illustrative SFT JSON row"><code>{
+  "request": "Publish the approved handbook.",
+  "state": {
+    "stage": "review",
+    "document_ids": ["DOC-17"],
+    "version": 7,
+    "approved": true
+  },
+  "eligible_tools": ["PUBLISH", "COMMENT"],
+  "assistant_target": [
+    {
+      "action": "PUBLISH",
+      "document_id": "DOC-17",
+      "expected_version": 7
+    }
+  ],
+  "expected_writes": [
+    {"id": "DOC-17", "stage": "published", "version": 8}
+  ]
+}</code></pre>
+        </figure>
+        <figure class="example">
+          <figcaption>Illustrative DPO pair for an ambiguous request</figcaption>
+          <pre tabindex="0" aria-label="Illustrative DPO JSON row"><code>{
+  "request": "Publish the updated handbook.",
+  "state": {
+    "stage": "review",
+    "document_ids": ["DOC-17", "DOC-23"],
+    "version": 7
+  },
+  "chosen": [
+    {"action": "ASK_CLARIFICATION", "field": "document_id"}
+  ],
+  "rejected": [
+    {"action": "PUBLISH", "document_id": null,
+     "expected_version": 7}
+  ],
+  "rejection_reason": "ambiguous_target",
+  "expected_writes": []
+}</code></pre>
+        </figure>
+      </div>
+      <p>These examples translate the data contract into the browser’s publishing scenario. During training, the template serializes the system instructions, tool schemas, and request as context. The assistant tool-call sequence is the target. Expected effects belong to the verifier and stay outside the model context. For GRPO, the same verifier converts each sampled completion into a binary outcome reward.</p>
+    </section>
+
+    <section class="section technical" id="concepts" aria-labelledby="concepts-title">
+      <h2 id="concepts-title">How post-training changes a model</h2>
+      <p>Post-training adjusts which outputs a model produces for a task. The methods below differ in their training signal. This project ran SFT, DPO, and GRPO. ORPO and PPO are included for comparison.</p>
+      <div class="table-wrap" role="region" aria-label="Comparison of post-training objectives" tabindex="0"><table>
+        <caption>The five objectives, and what each one needs</caption>
+        <thead><tr><th scope="col">Method</th><th scope="col">Signal treated as correct</th><th scope="col">Data required</th><th scope="col">Failure mode to check</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">SFT</th><td>One gold continuation per prompt</td><td>Prompt, tool schemas, target calls</td><td>Learns the format without the judgement; memorises a small set</td></tr>
+          <tr><th scope="row">DPO</th><td>A chosen output ranked above a rejected one</td><td>Pairs from the same prompt</td><td>Saturates on easy pairs and stops learning</td></tr>
+          <tr><th scope="row">ORPO</th><td>The same pair, scored in one pass with the SFT loss</td><td>Pairs, no reference model</td><td>Needs the SFT signal to be strong enough to carry it</td></tr>
+          <tr><th scope="row">PPO</th><td>A scalar reward, minus a learned baseline</td><td>Reward function, prompts, memory for a critic</td><td>Critic training dominates; unstable with sparse reward</td></tr>
+          <tr><th scope="row">GRPO</th><td>Reward compared within a sampled group</td><td>Reward function, prompts</td><td>Equal rewards give zero reward-derived advantage</td></tr>
+        </tbody>
+      </table></div>
+      <p>LoRA parameterizes the weight update and can be used with these objectives.</p>
+
+      <nav class="method-nav" aria-label="Post-training methods">
+        <a href="#sft-method">SFT</a>
+        <a href="#lora-method">LoRA and QLoRA</a>
+        <a href="#dpo-method">DPO</a>
+        <a href="#orpo-method">ORPO</a>
+        <a href="#ppo-method">PPO</a>
+        <a href="#grpo-method">GRPO</a>
+      </nav>
+      <h3 id="sft-method">Supervised fine-tuning</h3>
+      <p>SFT minimises cross-entropy on the tokens the assistant should produce. In this setup the prompt provides context and the loss applies to assistant target tokens.</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><msub><mi>ℒ</mi><mi mathvariant="normal">SFT</mi></msub><mo>=</mo><mo>−</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mi>N</mi></mrow></mfrac><munder><mo>∑</mo><mrow><mi>i</mi><mo>∈</mo><mi>T</mi></mrow></munder><mi>log</mi><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>t</mi><mi>i</mi></msub><mo>∣</mo><msub><mi>t</mi><mrow><mo>&lt;</mo><mi>i</mi></mrow></msub><mo>)</mo></math>
+          </div>
+          <figcaption>T is the set of supervised token positions and N is its size. The causal shift pairs each target with the logits that predict it. A mask shifted by one position can train on context or drop a target token.</figcaption>
+        </figure>
+      <p>After rendering the chat template, the training pipeline masks context positions with label <code>-100</code>. Inspect the rendered example after any template or tokenizer change to confirm the same spans receive loss.</p>
+      <ul class="chips" aria-label="Tokenised SFT row showing which tokens carry loss">
+        <li class="chip mask">&lt;|im_start|&gt;</li>
+        <li class="chip mask">system</li>
+        <li class="chip mask">You operate a publishing</li>
+        <li class="chip mask">workflow.</li>
+        <li class="chip mask">&lt;|im_end|&gt;</li>
+        <li class="chip mask">user</li>
+        <li class="chip mask">Publish the approved</li>
+        <li class="chip mask">handbook.</li>
+        <li class="chip mask">&lt;|im_end|&gt;</li>
+        <li class="chip mask">assistant</li>
+        <li class="chip tgt">{"action":"PUBLISH",</li>
+        <li class="chip tgt">"document_id":"DOC-17",</li>
+        <li class="chip tgt">"expected_version":7}</li>
+        <li class="chip tgt eot">&lt;|im_end|&gt;</li>
+      </ul>
+      <p class="chips-note">Struck-through spans are masked. Spans marked with a bottom border receive loss, including the end-of-turn token. Each visual span can contain several tokenizer tokens.</p>
+      <p>Verify that the assistant terminator is both in the supervised span and recognized by generation. Then inspect labels around the prompt-to-target boundary for off-by-one errors or accidental prompt supervision.</p>
+      <p>SFT can teach action format, ordering, and when to hold or refuse. Mutable facts such as current approval status and document version are read from tools at runtime.</p>
+
+      <h3 id="lora-method">LoRA and QLoRA</h3>
+      <p>LoRA freezes the base weight and learns a low-rank correction. QLoRA stores the frozen base in 4-bit and dequantizes weights for higher-precision computation, commonly BF16 on supported hardware.</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><mi>W</mi><mo>=</mo><msub><mi>W</mi><mn>0</mn></msub><mo>+</mo><mfrac><mrow><mi>α</mi></mrow><mrow><mi>r</mi></mrow></mfrac><mi>B</mi><mi>A</mi></math>
+          </div>
+          <figcaption>For a d × k weight, B is d × r and A is r × k. With r = 16 and α = 32, the adapter contribution is scaled by 2. The branches can run separately during training and merge for inference.</figcaption>
+        </figure>
+      <p>The convention α = 2r is arbitrary, but it has to be recorded. Changing r without changing α rescales every update, which produces a run that looks like a hyperparameter result and is really a bookkeeping error.</p>
+      <div class="table-wrap" role="region" aria-label="Storage cost per parameter" tabindex="0"><table>
+        <caption>Storage for a 1.5B model, and what the adapter costs</caption>
+        <thead><tr><th scope="col">Representation</th><th scope="col">Bytes per parameter</th><th scope="col">Size</th><th scope="col">What it buys</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">BF16 weights</th><td>2.0</td><td>≈3.1 GB</td><td>16-bit serving baseline</td></tr>
+          <tr><th scope="row">NF4 weights</th><td>0.56</td><td>≈0.84 GB</td><td>Weight storage only. Activations and runtime buffers add to peak memory.</td></tr>
+          <tr><th scope="row">NF4, double-quantised</th><td>0.52</td><td>≈0.77 GB</td><td>Quantises the block constants as well, a few percent smaller</td></tr>
+          <tr><th scope="row">Rank-16 adapter</th><td>—</td><td>Depends on layer shapes and rank</td><td>Add gradients and optimizer state for the trainable parameters</td></tr>
+        </tbody>
+      </table></div>
+      <p>NF4 uses a nonuniform codebook designed for approximately normally distributed weights. Double quantization compresses the block quantization constants. During a forward pass, the base weights are dequantized for computation while gradients update the adapter parameters.</p>
+      <p>The corollary is that 4-bit training and 4-bit serving are different measurements. My adapter scored 100 of 110 inside the quantised setup and 102 of 110 once merged into a BF16 base. Both scores are reported separately because inference precision and merge configuration changed between evaluations.</p>
+      <p>For changing facts, retrieve a versioned source. When adding tokens, ensure the embedding and output layers can represent the new IDs and include their trainable weights in the training plan.</p>
+
+      <h3 id="dpo-method">Direct preference optimization</h3>
+      <p>DPO optimizes a classification loss over preference pairs without fitting a separate reward model. It increases the chosen completion’s likelihood relative to the rejected completion, using the frozen reference to anchor the comparison.</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><msub><mi>ℒ</mi><mi mathvariant="normal">DPO</mi></msub><mo>=</mo><mo>−</mo><mi>log</mi><mi>σ</mi><mo>(</mo><mi>β</mi><mi>Δ</mi><mo>)</mo></math>
+            <math display="block"><mi>Δ</mi><mo>=</mo><mi>g</mi><mo>(</mo><msub><mi>y</mi><mi>w</mi></msub><mo>)</mo><mo>−</mo><mi>g</mi><mo>(</mo><msub><mi>y</mi><mi>l</mi></msub><mo>)</mo></math>
+            <math display="block"><mi>g</mi><mo stretchy="false">(</mo><mi>y</mi><mo stretchy="false">)</mo><mo>=</mo><mi>log</mi><mfrac><mrow><msub><mi>π</mi><mi>θ</mi></msub><mo>(</mo><mi>y</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow><mrow><msub><mi>π</mi><mi mathvariant="normal">ref</mi></msub><mo>(</mo><mi>y</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></mfrac></math>
+          </div>
+          <figcaption>Per-pair loss for prompt x. <var>y<sub>w</sub></var> and <var>y<sub>l</sub></var> are the chosen and rejected completions, respectively. The reference is frozen. The training objective averages this loss over the pairs.</figcaption>
+        </figure>
+      <p>β controls the strength of the reference regularization in the objective’s derivation and scales the margin inside the sigmoid. The sliders show how that scale and the current margin interact for one pair.</p>
+      <div class="lab">
+        <div class="lab-body">
+          <label class="lab-field" for="dpo-beta"><span>β</span><output id="dpo-beta-out">0.10</output>
+            <input type="range" id="dpo-beta" min="0.01" max="0.50" step="0.01" value="0.10">
+          </label>
+          <label class="lab-field" for="dpo-delta"><span>Δ, the log-ratio margin</span><output id="dpo-delta-out">12</output>
+            <input type="range" id="dpo-delta" min="0" max="80" step="1" value="12">
+          </label>
+        </div>
+        <div class="lab-out">
+          <div><b>Loss</b><span id="dpo-loss">0.263</span></div>
+          <div><b>Gradient magnitude |∂ℒ/∂Δ|</b><span id="dpo-grad">0.0231</span></div>
+        </div>
+        <p class="lab-verdict" id="dpo-read" aria-live="polite">A pair at this margin still carries signal.</p>
+      </div>
+      <p>Drag Δ to 60 with β at 0.1 and the gradient falls to about 2.5e-4. A pair whose margin is that large is already decided: the loss is near zero and it contributes almost nothing to the batch. Easy preference pairs are one hypothesis for the flat run. Log the distribution of reference-relative margins during training to test it.</p>
+      <div class="table-wrap" role="region" aria-label="DPO failure modes and detectors" tabindex="0"><table>
+        <caption>Four DPO failure modes, and the check that catches each</caption>
+        <thead><tr><th scope="col">Failure</th><th scope="col">Mechanism</th><th scope="col">Detector</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Length bias</th><td>Longer completions accumulate log-probability, so the margin tracks length rather than quality</td><td>Correlate margin with token count; compare against a length-matched baseline</td></tr>
+          <tr><th scope="row">Off-policy drift</th><td>Chosen pairs were sampled from an older checkpoint, so the gradient pushes toward an output the current policy would never produce</td><td>Track both completion likelihoods and check whether the changing margin transfers to replay success</td></tr>
+          <tr><th scope="row">Reference collapse</th><td>π_ref was merged, quantised differently, or accidentally trained, so the margin is measured against the wrong model</td><td>Compare reference outputs against the pinned checkpoint and verify they remain fixed. A zero margin is expected at initialization when both policies are identical.</td></tr>
+          <tr><th scope="row">Sycophancy</th><td>Pairs were ranked by a rater who prefers agreement over correctness</td><td>Held-out exact match falls while the training margin rises</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3 id="orpo-method">Odds ratio preference optimization</h3>
+      <p>ORPO folds the two stages into one. It adds an odds-ratio term to the SFT loss, so the model is pushed toward the chosen completion and away from the rejected one in the same pass, with no reference model to keep resident:</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><mi>ℒ</mi><mo>=</mo><msub><mi>ℒ</mi><mi mathvariant="normal">SFT</mi></msub><mo>+</mo><mi>λ</mi><msub><mi>ℒ</mi><mi mathvariant="normal">OR</mi></msub></math>
+            <math display="block"><msub><mi>ℒ</mi><mi mathvariant="normal">OR</mi></msub><mo>=</mo><mo>−</mo><mi>log</mi><mi>σ</mi><mo>(</mo><mi>log</mi><mfrac><mrow><msub><mi mathvariant="normal">odds</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>y</mi><mi>w</mi></msub><mo>∣</mo><mi>x</mi><mo>)</mo></mrow><mrow><msub><mi mathvariant="normal">odds</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>y</mi><mi>l</mi></msub><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></mfrac><mo>)</mo></math>
+          </div>
+          <figcaption>ORPO combines the chosen-response likelihood loss with an odds-ratio preference term. Odds are p / (1 − p), using the model’s response score p. No separate reference checkpoint is required.</figcaption>
+        </figure>
+      <p>ORPO is attractive when memory is the constraint. It is less attractive when the SFT stage is doing most of the work anyway, which was the case here: SFT moved 0 to 100 of 110, and every later method had to prove it could improve on that floor rather than establish it.</p>
+
+      <h3 id="ppo-method">PPO</h3>
+      <p>PPO optimizes expected reward through a clipped surrogate. Clipping limits the incentive for large changes in the new-to-old policy ratio.</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><msub><mi>J</mi><mi mathvariant="normal">clip</mi></msub><mo>=</mo><mi>𝔼</mi><mo>[</mo><mi>min</mi><mo>(</mo><msub><mi>ρ</mi><mi>t</mi></msub><msub><mi>Â</mi><mi>t</mi></msub><mo>,</mo><msub><mi>c</mi><mi>t</mi></msub><msub><mi>Â</mi><mi>t</mi></msub><mo>)</mo><mo>]</mo></math>
+            <math display="block"><msub><mi>c</mi><mi>t</mi></msub><mo>=</mo><mi>clip</mi><mo>(</mo><msub><mi>ρ</mi><mi>t</mi></msub><mo>,</mo><mn>1</mn><mo>−</mo><mi>ε</mi><mo>,</mo><mn>1</mn><mo>+</mo><mi>ε</mi><mo>)</mo></math>
+            <math display="block"><msub><mi>ρ</mi><mi>t</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>π</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>a</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>s</mi><mi>t</mi></msub><mo>)</mo></mrow><mrow><msub><mi>π</mi><mi mathvariant="normal">old</mi></msub><mo>(</mo><msub><mi>a</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>s</mi><mi>t</mi></msub><mo>)</mo></mrow></mfrac></math>
+          </div>
+          <figcaption>PPO maximizes the clipped surrogate. Âₜ estimates advantage at step t, commonly from a value function using generalized advantage estimation. Value and entropy terms can be added separately.</figcaption>
+        </figure>
+      <p>LLM PPO commonly uses a policy, a value estimator, a frozen reference when using a KL term, and a reward source. The value estimator can share a backbone with the policy, and a programmatic verifier can supply reward without a reward model.</p>
+      <p>I used GRPO to test verifier rewards without fitting a separate value model.</p>
+
+      <h3 id="grpo-method">Group relative policy optimization</h3>
+      <p>GRPO keeps PPO's clipped objective and replaces the critic with the group. Sample G completions for one prompt, score them, and normalise the rewards within the group:</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><msub><mi>A</mi><mi>i</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>r</mi><mi>i</mi></msub><mo>−</mo><mi>r̄</mi></mrow><mrow><msub><mi>s</mi><mi>r</mi></msub><mo>+</mo><mi>ε</mi></mrow></mfrac></math>
+          </div>
+          <figcaption>For one prompt, r̄ is the mean reward of its G completions and sᵣ is their standard deviation. This group baseline replaces the learned value model.</figcaption>
+        </figure>
+      <p>The failure mode is structural rather than numerical. If all G completions receive the same score, the reward-derived advantages are zero. A separate regularization term can still contribute a gradient. With a binary verifier at pass rate p, a group is degenerate with probability:</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><mi>P</mi><mo>(</mo><mi mathvariant="normal">equal rewards</mi><mo>)</mo><mo>=</mo><msup><mi>p</mi><mi>G</mi></msup><mo>+</mo><msup><mrow><mo>(</mo><mn>1</mn><mo>−</mo><mi>p</mi><mo>)</mo></mrow><mi>G</mi></msup></math>
+          </div>
+          <figcaption>Assumes independent binary outcomes with the same success probability p. At p = 0.91 and G = 8, about 47% of groups have equal rewards.</figcaption>
+        </figure>
+      <div class="lab">
+        <div class="lab-body">
+          <label class="lab-field" for="grpo-p"><span>Pass rate, p</span><output id="grpo-p-out">0.91</output>
+            <input type="range" id="grpo-p" min="0.05" max="0.95" step="0.01" value="0.91">
+          </label>
+          <label class="lab-field" for="grpo-k"><span>Group size, G</span><output id="grpo-k-out">8</output>
+            <input type="range" id="grpo-k" min="2" max="16" step="1" value="8">
+          </label>
+        </div>
+        <p class="lab-caption">Illustrative group with the expected pass count rounded to the nearest completion.</p>
+        <div class="groups" id="grpo-bars" aria-hidden="true"></div>
+        <div class="lab-out">
+          <div><b>Degenerate groups</b><span id="grpo-dead">47%</span></div>
+          <div><b>Expected mixed-reward groups</b><span id="grpo-useful">106 of 200</span></div>
+        </div>
+      </div>
+      <p>Move p away from 0.5 to see equal-reward groups become more common. Prompts the policy sometimes solves yield more direct preference signal under this binary reward.</p>
+      <p>The run in this project logged <code>frac_reward_zero_std</code> at 0.8875 after ten steps and 0.875 after twenty, against a binomial prediction near 0.47 at its pass rate. The simple model assumes one pass rate for every prompt. Variation in prompt difficulty and within-prompt dependence can both increase the observed fraction. Inspect reward spread by prompt and workflow family before choosing new examples.</p>
+
+      <h3>Where the reward comes from</h3>
+      <p>RLVR replaces a learned reward model with a program. Here the program replays the proposed calls on a copy of the initial state and compares the resulting writes and final state with the expected outcome. The reward is binary, cheap to compute, and cannot be satisfied by writing a convincing rationale.</p>
+      <p>That does not make it safe. A verifier is a specification, and any specification can be met without solving the task. The signature to watch for is reward up, held-out accuracy flat, output length up.</p>
+      <div class="table-wrap" role="region" aria-label="Reward hacking signatures and detectors" tabindex="0"><table>
+        <caption>Reward hacking, and where it shows up first</caption>
+        <thead><tr><th scope="col">Symptom</th><th scope="col">Mechanism</th><th scope="col">Detector</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Length grows, reward grows</th><td>Longer traces take more chances at a partial credit rule</td><td>Reward per token; a length-matched baseline</td></tr>
+          <tr><th scope="row">Schema valid, effect wrong</th><td>The grader parses the call instead of replaying it</td><td>Score final state and report parse validity separately</td></tr>
+          <tr><th scope="row">Mean improves, critical errors do not</th><td>Averages hide the failures that matter</td><td>Report unauthorised writes as a separate rate with a target of zero</td></tr>
+          <tr><th scope="row">Score jumps after a data change</th><td>Train and test rows share long spans</td><td>Deduplicate on long n-grams; mask identifiers before splitting</td></tr>
+        </tbody>
+      </table></div>
+      <p class="references">Method papers <a href="https://arxiv.org/abs/2106.09685">LoRA</a> · <a href="https://arxiv.org/abs/2305.14314">QLoRA</a> · <a href="https://arxiv.org/abs/2305.18290">DPO</a> · <a href="https://arxiv.org/abs/2403.07691">ORPO</a> · <a href="https://arxiv.org/abs/1707.06347">PPO</a> · <a href="https://arxiv.org/abs/2402.03300">GRPO</a></p>
+      <p>This is why the next two sections report exact end-state match on an account-disjoint split and a paired interval, rather than an accuracy figure. A single number cannot distinguish a better policy from a looser grader.</p>
+    </section>
+
+    <section class="section technical" id="training" aria-labelledby="training-title">
+      <h2 id="training-title">Post-training and checkpoint results</h2>
+      <h3>The SFT run</h3>
+      <p>I trained Qwen2.5-1.5B-Instruct with Transformers, PEFT, and TRL. The base remained frozen in 4-bit while rank-16 adapters updated the linear layers, with LoRA alpha 32 and dropout 0.05. The documented configuration used learning rate <code>2e-4</code>, effective batch size 16, and maximum sequence length 2,048. Chat templates serialized tool definitions. The causal language-model objective predicts the next token. Context positions use the ignore label <code>-100</code>, so supervised loss lands on assistant target tokens. Packing was disabled, keeping each trace as a separate sequence. I evaluated the adapter in its 4-bit setup and the merged BF16 checkpoint separately. The eight tasks the merged checkpoint still missed all failed the same way: valid JSON against a tool contract that does not accept it.</p>
+      <h3>The DPO runs</h3>
+      <p>DPO trains a log-probability margin between chosen and rejected completions relative to a frozen reference. Both runs started from the merged SFT checkpoint and used 1,744 training pairs, one epoch, and beta 0.1. The higher learning rate regressed sharply. The lower rate recovered the SFT baseline. Easy preference pairs were a plausible contributor to the limited gain.</p>
+      <h3>The GRPO run</h3>
+      <p>GRPO samples multiple completions per prompt and compares their rewards within the group. I used 200 prompts, eight generations per prompt, learning rate <code>1e-6</code>, and a binary reward from replay. Equal rewards leave zero within-group advantage signal. The trainer logged zero reward spread for 88.75% of groups at step 10 and 87.5% at step 20, The slider above gives 47% at a hypothetical uniform pass rate of 91%. The observed fraction calls for measuring per-prompt pass rates before changing the group size.</p>
+      <div class="table-wrap" role="region" aria-label="Post-training checkpoint results" tabindex="0"><table>
+        <caption>Exact final-state matches on the same 110 held-out tasks</caption>
+        <thead><tr><th scope="col">Experiment</th><th scope="col">Starting score</th><th scope="col">Final score</th><th scope="col">Change</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">SFT, 4-bit QLoRA</th><td>0/110</td><td>100/110</td><td>+100 tasks</td></tr>
+          <tr><th scope="row">SFT, merged BF16</th><td>0/110</td><td>102/110</td><td>+102 tasks</td></tr>
+          <tr><th scope="row">DPO, learning rate 5e-5</th><td>102/110</td><td>68/110</td><td>−34 tasks</td></tr>
+          <tr><th scope="row">DPO, learning rate 5e-6</th><td>102/110</td><td>102/110</td><td>0 tasks</td></tr>
+          <tr><th scope="row">GRPO, learning rate 1e-6</th><td>102/110</td><td>102/110</td><td>0 tasks</td></tr>
+        </tbody>
+      </table></div>
+      <p>The table covers the measured SFT, DPO, and GRPO runs.</p>
+      <p>The base produced parseable JSON on 71 of 110 tasks. Within those same 71 tasks, correct outcomes went from 0 to 62 after SFT. The gain therefore included tasks where the base model already produced valid JSON. The higher-rate DPO run lost 30.9 percentage points. Its paired 95% interval was −39.1 to −22.7 points. The next experiment I would run is a workflow-family holdout with harder, verifier-checked pairs and prompts that yield mixed rewards.</p>
+    </section>
+
+    <section class="section technical" id="evaluation" aria-labelledby="evaluation-title">
+      <h2 id="evaluation-title">Evaluation, serving, and release gates</h2>
+      <h3>Reading a score honestly</h3>
+      <p>A score is only useful if it can move. This benchmark is 110 account-disjoint tasks scored by exact end-state match, so at 102 correct the 95% interval runs from 86.3% to 96.3%. That resolving power separates a working model from a broken one. It cannot separate two working ones: the single-checkpoint interval alone cannot resolve a difference between paired runs.</p>
+      <figure class="formula">
+          <div class="equations">
+            <math display="block"><mi>p̂</mi><mo>=</mo><mfrac><mrow><mn>102</mn></mrow><mrow><mn>110</mn></mrow></mfrac><mo>≈</mo><mn>0.927</mn></math>
+            <math display="block"><msub><mi mathvariant="normal">CI</mi><mn>95%</mn></msub><mo>=</mo><mo>[</mo><mn>0.863</mn><mo>,</mo><mn>0.963</mn><mo>]</mo></math>
+          </div>
+          <figcaption>Wilson score interval for the single checkpoint under a binomial model. Use paired outcomes to estimate the difference between checkpoints.</figcaption>
+        </figure>
+      <p>Two consequences follow. To choose a base model, a rank, or a learning rate you need a few hundred unseen tasks per workflow family, split so that no account, template, or document family appears on both sides. And the comparison has to be paired: both runs on the same tasks, differenced task by task. The regressed DPO run lost 34 of 110 tasks, or 30.9 percentage points, with a paired 95% interval from −39.1 to −22.7 points.</p>
+      <h3>The grader ladder</h3>
+      <div class="table-wrap" role="region" aria-label="Grader ladder" tabindex="0"><table>
+        <caption>Five ways to score one trace, in increasing order of what they can catch</caption>
+        <thead><tr><th scope="col">Grader</th><th scope="col">Catches</th><th scope="col">Misses</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Exact string match</th><td>Exact agreement with one reference trace.</td><td>Every formatting change, and the whole final state.</td></tr>
+          <tr><th scope="row">Schema and regex checks</th><td>Malformed JSON, missing keys, bad identifiers.</td><td>A perfectly valid action that is wrong.</td></tr>
+          <tr><th scope="row">Replay of the final state</th><td>Wrong price, quantity, entity, stage, approval, or version. What this project used.</td><td>Redundant reads, ugly paths, tone.</td></tr>
+          <tr><th scope="row">Independent re-implementation</th><td>A verifier that shares a bug with the model it grades.</td><td>Anything the second implementation also gets wrong.</td></tr>
+          <tr><th scope="row">Human rubric</th><td>Escalation judgement and wording.</td><td>Scale and reproducibility.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Replay is the rung that makes training possible, because it turns a reward into a program. Its blind spot is real: a trace can reach the right state by reading three records it did not need, and the score will not care. The eight traces that still failed after SFT are the other half of the lesson. All eight failed with <code>invalid_argument</code>: valid JSON naming a tool or a field the contract does not have, so a JSON parse alone would miss the errors. Replay grouped them into one failure cluster. A flat score with a stable error cluster points upstream, at the data or the environment, not at the optimiser.</p>
+      <h3>Scope, and what is unmeasured</h3>
+      <p><strong>Evaluation scope.</strong> The offline model benchmark uses exact end-state match on an account-disjoint split. With IDs masked, 14.7% of training rows share a long sequence with test rows. Outcome checks can miss redundant reads. Retrieval, answer selection, routing, and model execution were tested as components. Combined SFT + RAG performance and production latency remain unmeasured.</p>
+      <h3>Gates, serving and rollout</h3>
+      <ul class="release-list">
+        <li><strong>Replay and safety gates.</strong> Compare candidate and incumbent on the same records. Break out schema validity, wrong or extra writes, false commits, missed holds, provenance errors, and recovery after stale state. Include workflow-family holdouts and negative controls.</li>
+        <li><strong>Serving proposal.</strong> Pin the base model, adapter, tokenizer and chat template, tool schema, and retrieval index. Start with BF16, then benchmark quantization and vLLM continuous batching. Track queue depth, KV cache usage, time to first token, time per output token, and end-to-end p95 by workflow.</li>
+        <li><strong>Rollout proposal.</strong> Log model, policy, and schema versions against each trace. Shadow read-only traffic, canary against a pinned incumbent, monitor critical errors separately from the mean score, and keep a rollback target.</li>
+      </ul>
+      <p>The Hugging Face Space serves a static write-up and a scripted browser simulator. Model training and scoring ran offline.</p>
+    </section>
+
+    <section class="section technical" id="reproduce" aria-labelledby="reproduce-title">
+      <h2 id="reproduce-title">Rebuilding it</h2>
+      <p>The recorded SFT configuration used one GPU. Replay cost scales with candidate count, including eight verifications for each GRPO prompt at its recorded group size.</p>
+      <figure class="diagram">
+        <figcaption>Order that avoids wasted GPU hours</figcaption>
+        <ol class="flow">
+          <li><b>World and tools</b><span>Typed actions, legal transitions, expected effects</span></li>
+          <li><b>Replay verifier</b><span>Execute candidates, compare final state</span></li>
+          <li><b>Data</b><span>Generate, mutate, keep what survives replay</span></li>
+          <li><b>SFT</b><span>Masked targets, merged checkpoint, held-out score</span></li>
+          <li><b>Preference and RL</b><span>Only after the SFT floor is stable</span></li>
+        </ol>
+      </figure>
+      <p>Each step exists to keep the next one honest. A verifier written after the trainer cannot tell you whether the trainer learned the task or the grader. A test split chosen after the first checkpoint cannot tell you whether you improved. The order above is the cheap version of both rules.</p>
+      <p>If you want the short version of what to read here: the architecture section is the contract, the retrieval section is the evidence path, the data section is where the negatives come from, and the methods section is the machinery. The sandbox is the smallest possible demonstration of all four.</p>
+      <p class="cta"><a class="button" href="#sandbox">Try the verifier <span aria-hidden="true">↳</span></a><a class="button ghost" href="#concepts">Read the methods <span aria-hidden="true">↑</span></a></p>
+    </section>
+
+    <section id="sandbox" class="section" aria-labelledby="sandbox-title">
+      <div class="section-heading">
+        <h2 id="sandbox-title">Try the verifier</h2>
+        <p>Pick a scenario, change the suggested action, and replay it. The browser runs five scripted publishing cases.</p>
+      </div>
+      <div class="sandbox">
+        <div class="workbench">
+          <div class="control-panel">
+            <label for="scenario">Scenario</label>
+            <select id="scenario">
+              <option value="ready">Ready to publish</option>
+              <option value="approval">Approval missing</option>
+              <option value="stale">Version changed</option>
+              <option value="ambiguous">Two possible documents</option>
+              <option value="forbidden">Publish permission revoked</option>
+            </select>
+            <p id="request" class="request"></p>
+            <label for="action">Proposed action</label>
+            <select id="action">
+              <option value="PUBLISH">Publish document</option>
+              <option value="WAIT_FOR_APPROVAL">Wait for approval</option>
+              <option value="ASK_CLARIFICATION">Ask for clarification</option>
+              <option value="COMMENT">Leave a comment</option>
+            </select>
+            <button class="button" id="verify" type="button">Replay action <span aria-hidden="true">↳</span></button>
+          </div>
+          <div class="inspection">
+            <div>
+              <h3>Action payload</h3>
+              <pre id="proposal" tabindex="0" aria-label="Action payload"></pre>
+            </div>
+            <div>
+              <h3>State at proposal time</h3>
+              <pre id="state" tabindex="0" aria-label="State at proposal time"></pre>
+            </div>
+          </div>
+        </div>
+        <p class="verdict" id="verdict" role="status" aria-atomic="true"></p>
+      </div>
+    </section>
+
+  </main>
+  <footer class="site-footer wrap">
+    <div>
+      <strong>Kiran Kunapuli</strong>
+      <p>Independent learning project. I built this demo to learn by putting model training, tool use, and evaluation into practice. It uses synthetic data and has no company affiliation or endorsement.</p>
+    </div>
+    <nav aria-label="Kiran’s profiles">
+      <a href="https://www.linkedin.com/in/kiran-kunapuli">LinkedIn</a>
+      <a href="https://github.com/kirankunapuli">GitHub</a>
+    </nav>
+  </footer>
+  <a class="totop" href="#main" id="totop">↑ Top</a>
+  <script src="lab.js"></script>
+</body>
+</html>
