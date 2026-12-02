@@ -38,6 +38,59 @@ is normal. Assuming each one helps is not. Here SFT did all the work, and both a
 left the score exactly where they found it: DPO after its learning rate was corrected, GRPO because
 almost no sampled group carried a signal.
 
+## Where this sits in December 2026
+
+Two years ago the interesting part of this repo would have been the LoRA run. Not any more.
+Tulu 3 ([2411.15124](https://arxiv.org/abs/2411.15124)) published the full
+SFT → preference → RL ladder in the open, and running it on a 1.5B model is an afternoon.
+The ladder is table stakes. Three things here are not.
+
+**The evaluator matches what the field settled on.** τ-bench
+([2406.12045](https://arxiv.org/abs/2406.12045)) scores a tool agent by comparing the final
+database state against an annotated goal state, in domains that come with written policy, and
+reports frontier function-calling agents below 50% success with pass^8 under 25% in retail.
+That is the same method as the replay step here, arrived at independently. It also changes how
+100/110 should be read: alongside a reliability number, not instead of one. A suite that
+succeeds on 91% of single attempts can still fail a third of the time across five consecutive
+ones.
+
+**The rejections are the asset.** Every framework ships a sampler and a trainer. The verifier
+here produces a labelled counterexample for free — wrong tool, wrong argument, right call with
+the wrong effect — and that labelling is what made the DPO arm possible and what made its
+regression diagnosable. A reward you can compute is not the same as a reward you can explain.
+
+**The tool surface moved.** In 2026 an agent's tools arrive over MCP rather than from a
+bespoke JSON registry. The checking problem is unchanged — calls in, state diff out — but the
+interface is now a protocol with its own error taxonomy, and a verifier that cannot say which
+call failed and why is not useful. Putting the sandbox behind an MCP server is the obvious
+next step.
+
+## The same verifier on banking and fintech tasks
+
+The CPQ sandbox is one instance of a general shape: a state, a task that declares the effects
+it wants, a sequence of calls, an exact comparison. The harness applies unchanged to the
+domain this series is about.
+
+| Suite | Task | The effects that have to match |
+| --- | --- | --- |
+| Corporate facility repricing | reprice a drawn facility after a rating change | rate schedule, effective date, approval record |
+| Lending offer | build an offer for a customer with a fee schedule and an eligibility result | fee lines, APR, expiry, consent record |
+| Settlement dispute | dispute one line of a settlement report | disputed amount, ledger entry, reversal state |
+| Refund split | refund an order across two payment methods | per-method amounts, remainder cent, order state |
+
+Each one is the same test: did the world end in the state the task asked for. What the banking
+versions add is the reason this test is not a text check — an approval record, a consent
+record, a ledger entry are not prose. A model that writes a fluent "I have repriced the
+facility" and never touches the rate schedule scores zero, and the verifier can say why.
+
+That suite is not built yet. Naming it is the roadmap:
+
+- [ ] Put the sandbox behind an MCP server and keep the state-diff verifier.
+- [ ] Report pass^k on the held-out 110, not only single-attempt accuracy.
+- [ ] Build the four banking suites above on the same replay harness.
+- [ ] Multi-turn tasks where a follow-up instruction reverses an earlier effect.
+- [ ] A labelled failure taxonomy in the dataset card, not only in the README.
+
 ## The idea
 
 ```
